@@ -1,0 +1,288 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id        String    @id @default(uuid())
+  email     String    @unique
+  projects  Project[]
+}
+
+model Project {
+  id               String               @id @default(uuid())
+  name             String
+  status           String               @default("ACTIVE") // ACTIVE, ARCHIVED, DRAFT
+  userId           String
+  user             User                 @relation(fields: [userId], references: [id])
+  sources          Source[]
+  connections      SourceConnection[]
+  kpis             KPI[]
+  runs             ReadinessRun[]
+  relationships    SourceRelationship[]
+  mappingCaches    KPIMappingCache[]
+  mappingFeedbacks KPIMappingFeedback[]
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+}
+
+model Source {
+  id                 String               @id @default(uuid())
+  name               String
+  type               String               // "CSV", "EXCEL", "POSTGRES", "SNOWFLAKE", etc.
+  category           String?              // e.g. "Transactional", "Customer", etc.
+  metadata           Json                 // Configuration metadata (e.g. host, schema, filename)
+  projectId          String
+  project            Project              @relation(fields: [projectId], references: [id])
+  leftRelationships  SourceRelationship[] @relation("LeftSourceRel")
+  rightRelationships SourceRelationship[] @relation("RightSourceRel")
+  snapshots          SourceHealthSnapshot[]
+  connectionId       String?
+  connection         SourceConnection?    @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+
+  @@unique([projectId, name])
+}
+
+model KPI {
+  id         String      @id @default(uuid())
+  statement  String
+  category   String      @default("General") // e.g. "Customer Experience", "Financial", "Operations"
+  projectId  String
+  project    Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  kpiResults KPIResult[]
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+}
+
+model ReadinessRun {
+  id                   String                 @id @default(uuid())
+  score                Float
+  status               String                 // "Ready", "Review", "Blocked"
+  schemaCoverage       Float?
+  dataHealth           Float?
+  freshness            Float?
+  deductions           Json?                  // [{category: String, penalty: Float, description: String, severity: String, impacted_fields: String[]}]
+  deductionCount       Int                    @default(0)
+  assessmentDurationMs Int?
+  engineVersion        String                 @default("1.0")
+  projectId            String
+  project              Project                @relation(fields: [projectId], references: [id])
+  kpiResults           KPIResult[]
+  sourceSnapshots      SourceHealthSnapshot[]
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+}
+
+model KPIResult {
+  id          String            @id @default(uuid())
+  runId       String
+  kpiId       String
+  score       Float
+  status      String            // "Ready", "Review", "Blocked"
+  run         ReadinessRun      @relation(fields: [runId], references: [id], onDelete: Cascade)
+  kpi         KPI               @relation(fields: [kpiId], references: [id], onDelete: Cascade)
+  issues      ReadinessResult[]
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+}
+
+model ReadinessResult {
+  id                 String    @id @default(uuid())
+  kpiResultId        String
+  kpiResult          KPIResult @relation(fields: [kpiResultId], references: [id], onDelete: Cascade)
+  field              String
+  table              String?
+  type               String    // "MISSING_VALUES", "INVALID_FORMAT", "STALE_DATA", "MISSING_SCHEMA"
+  severity           String    // "HIGH", "MEDIUM", "LOW"
+  count              Int
+  problem            String
+  recommendation     String?
+  alternatives       Json?
+  confidence         Float?
+  recommendationType String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+}
+
+model RecommendationLog {
+  id                 String   @id @default(uuid())
+  projectId          String?
+  missingField       String
+  suggestion         String
+  alternatives       Json?
+  confidence         Float
+  recommendationType String
+  createdAt          DateTime @default(now())
+}
+
+model SourceRelationship {
+  id            String   @id @default(uuid())
+  projectId     String
+  project       Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  leftSourceId  String
+  leftSource    Source   @relation("LeftSourceRel", fields: [leftSourceId], references: [id], onDelete: Cascade)
+  leftTable     String
+  leftColumn    String
+  rightSourceId String
+  rightSource   Source   @relation("RightSourceRel", fields: [rightSourceId], references: [id], onDelete: Cascade)
+  rightTable    String
+  rightColumn   String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model SourceHealthSnapshot {
+  id                   String       @id @default(uuid())
+  sourceId             String
+  source               Source       @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  runId                String
+  run                  ReadinessRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  healthScore          Float
+  completeness         Float
+  validity         Float
+  uniqueness           Float
+  freshness            Float
+  recordCount          Int
+  impactScore          Int
+  status               String
+  assessmentDurationMs Int?
+  columns              Json?
+  previewRows          Json?
+  missingCount         Int          @default(0)
+  invalidCount         Int          @default(0)
+  duplicateCount       Int          @default(0)
+  createdAt            DateTime     @default(now())
+
+  @@unique([runId, sourceId])
+}
+
+enum Environment {
+  DEV
+  QA
+  PROD
+}
+
+enum ConnectionHealth {
+  CONNECTED
+  WARNING
+  FAILED
+}
+
+enum SyncFrequency {
+  MANUAL
+  HOURLY
+  DAILY
+  WEEKLY
+}
+
+model SourceConnection {
+  id                  String               @id @default(uuid())
+  name                String
+  type                String               // "CSV", "EXCEL", "POSTGRES", "SNOWFLAKE", etc.
+  environment         Environment?
+  credentialRef       String?              // e.g. "vault://postgres-prod-001" or encrypted string
+  metadata            Json                 // Non-sensitive settings (host, port, db name)
+  status              String               // "CONNECTED", "FAILED"
+  connectionHealth    ConnectionHealth     @default(CONNECTED)
+  syncFrequency       SyncFrequency        @default(MANUAL)
+  alertEnabled        Boolean              @default(true)
+  totalSyncs          Int                  @default(0)
+  totalFailures       Int                  @default(0)
+  schemaDriftDetected Boolean              @default(false)
+  tags                String[]
+  lastTested          DateTime?            @default(now())
+  lastSuccessfulSync  DateTime?
+  supportedOperations Json?                // e.g. {"schemaDiscovery": true, "previewData": true, ...}
+  deletedAt           DateTime?
+  createdBy           String?
+  updatedBy           String?
+  projectId           String
+  project             Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sources             Source[]
+  schemaCaches        SourceSchemaCache[]
+  auditLogs           ConnectionAuditLog[]
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  @@unique([projectId, name])
+}
+
+model SourceSchemaCache {
+  id           String           @id @default(uuid())
+  connectionId String
+  connection   SourceConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  schemaJson   Json             // Discovered table/field structure
+  schemaHash   String           // MD5/SHA hash of schemaJson for quick drift detection
+  tableCount   Int?
+  columnCount  Int?
+  isLatest     Boolean          @default(true)
+  discoveredAt DateTime         @default(now())
+}
+
+model ConnectionAuditLog {
+  id           String           @id @default(uuid())
+  connectionId String
+  connection   SourceConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  action       String           // "CONNECTION_TEST", "SCHEMA_DISCOVERY", "IMPORT", "SYNC"
+  status       String           // "SUCCESS", "FAILED"
+  message      String?
+  createdAt    DateTime         @default(now())
+}
+
+enum MappingType {
+  CACHE
+  RULE
+  AI
+  MOCK
+}
+
+enum MappingStatus {
+  VALID
+  STALE
+  INVALID
+}
+
+model KPIMappingCache {
+  id               String        @id @default(uuid())
+  projectId        String?
+  project          Project?      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  statementHash    String
+  statement        String
+  mappedColumns    Json          // [{ source: String, column: String, dataType: String }]
+  availableColumns Json?         // List of all column options available at map time
+  confidence       Float
+  mappingType      MappingType
+  mappingStatus    MappingStatus @default(VALID)
+  reasoning        String?       // Explainable AI explanation
+  modelUsed        String?       // e.g. "gemini-2.5-flash", "mock-llm-fallback"
+  sourceCount      Int           @default(0)
+  isUserApproved   Boolean       @default(false)
+  isUserOverridden Boolean       @default(false)
+  hitCount         Int           @default(0)
+  schemaHash       String?
+  expiresAt        DateTime?
+  lastUsedAt       DateTime?     @default(now())
+  createdAt        DateTime      @default(now())
+
+  @@unique([projectId, statementHash])
+}
+
+model KPIMappingFeedback {
+  id                 String   @id @default(uuid())
+  projectId          String
+  project            Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  statementHash      String
+  accepted           Boolean
+  overridden         Boolean
+  feedback           String?
+  originalConfidence Float?
+  createdAt          DateTime @default(now())
+}
+
+

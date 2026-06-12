@@ -1,0 +1,30 @@
+# Frontend dependencies & build artifacts
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# Environment variables (critical to prevent pushing GEMINI_API_KEY)
+*.env
+*.env.local
+.env
+.env.local
+
+# Backend environment & caches
+backend/.venv/
+backend/__pycache__/
+backend/.pytest_cache/
+backend/*.pyc
+
+# Uploaded datasets
+uploads/
+
+# OS and editor files
+.DS_Store
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp
+Thumbs.db

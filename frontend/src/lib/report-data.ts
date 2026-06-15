@@ -6,7 +6,14 @@ export interface ReportData {
   project: {
     id: string
     name: string
+    description?: string | null
+    industry?: string | null
+    environment?: string | null
     status: string
+    template?: string | null
+    targetReadiness?: number | null
+    isFavorite?: boolean | null
+    lastViewedAt?: Date | null
     sources: any[]
   }
   latestRun: {

@@ -374,7 +374,7 @@ export default function HealthPage() {
     };
 
     const rowCountText = formatRows(stats.rowCount);
-    const updatedText = source.updatedAt ? `Updated ${new Date(source.updatedAt).toLocaleDateString()}` : "Updated recently";
+    const updatedText = source.updatedAt ? `Updated ${new Date(source.updatedAt).toISOString().split("T")[0]}` : "Updated recently";
 
     return {
       id: source.id,
@@ -416,7 +416,7 @@ export default function HealthPage() {
         {latestRun && (
           <div className="flex items-center gap-1.5 text-xs text-slate-400 font-mono flex-shrink-0 self-start sm:self-auto">
             <Clock className="w-3.5 h-3.5 text-slate-350" />
-            Last Profiled: {new Date(latestRun.createdAt).toLocaleDateString()} {new Date(latestRun.createdAt).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+            Last Profiled: {new Date(latestRun.createdAt).toISOString().split("T")[0]} {new Date(latestRun.createdAt).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
           </div>
         )}
       </div>
@@ -691,7 +691,7 @@ export default function HealthPage() {
                                       {issue.count > 0 ? issue.count.toLocaleString() : "—"}
                                     </td>
                                     <td className="py-3 px-5 text-slate-500 font-semibold font-mono">
-                                      {new Date(latestRun.createdAt).toLocaleDateString()} {new Date(latestRun.createdAt).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+                                      {new Date(latestRun.createdAt).toISOString().split("T")[0]} {new Date(latestRun.createdAt).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
                                     </td>
                                     <td className="py-3 px-5 text-center">
                                       <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-bold border bg-rose-50 text-rose-600 border-rose-100">
@@ -899,8 +899,8 @@ export default function HealthPage() {
                       </svg>
                       
                       <div className="flex justify-between text-[9px] font-mono text-slate-400 w-full mt-2 px-1">
-                        <span>{new Date(sortedRuns[0].createdAt).toLocaleDateString([], {month: 'short', day: 'numeric'})}</span>
-                        <span>{new Date(sortedRuns[sortedRuns.length - 1].createdAt).toLocaleDateString([], {month: 'short', day: 'numeric'})}</span>
+                        <span>{new Date(sortedRuns[0].createdAt).toISOString().split("T")[0]}</span>
+                        <span>{new Date(sortedRuns[sortedRuns.length - 1].createdAt).toISOString().split("T")[0]}</span>
                       </div>
                     </div>
                   ) : (

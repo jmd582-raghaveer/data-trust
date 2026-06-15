@@ -3,6 +3,21 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+
+  /* JMAN CSS Variables */
+  --jman-midnight-blue: #19105B;
+  --jman-trypan-blue: #3411A3;
+  --jman-light-blue: #26D4F0;
+  --jman-rose: #FF6196;
+  --jman-emerald: #18978E;
+  --jman-turquoise: #71EAE1;
+  --jman-amethyst: #C36BDB;
+
+  /* ShadCN UI JMAN-aligned theme colors */
+  --primary: var(--jman-trypan-blue);
+  --foreground-primary: #ffffff;
+  --brand: var(--jman-midnight-blue);
+  --highlight: var(--jman-light-blue);
 }
 
 @theme inline {
@@ -10,6 +25,16 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+
+  /* JMAN Tailwind Colors */
+  --color-jman-midnight: var(--jman-midnight-blue);
+  --color-jman-trypan: var(--jman-trypan-blue);
+  --color-jman-lightblue: var(--jman-light-blue);
+  --color-jman-rose: var(--jman-rose);
+  --color-jman-rose-500: var(--jman-rose);
+  --color-jman-emerald: var(--jman-emerald);
+  --color-jman-turquoise: var(--jman-turquoise);
+  --color-jman-amethyst: var(--jman-amethyst);
 }
 
 @media (prefers-color-scheme: dark) {

@@ -672,7 +672,7 @@ export default function SourcesPage() {
     if (diffMins < 60) return `${diffMins}m ago`;
     const diffHrs = Math.floor(diffMins / 60);
     if (diffHrs < 24) return `${diffHrs}h ago`;
-    return new Date(dateStr).toLocaleDateString();
+    return new Date(dateStr).toISOString().split("T")[0];
   };
 
   return (

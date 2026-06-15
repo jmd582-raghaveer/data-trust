@@ -6,7 +6,7 @@ import { decrypt } from "@/lib/encryption"
 
 const prisma = new PrismaClient()
 
-// Simple mock data generator based on columns
+// Simple mock data generator based on columns (for demo mode / failures fallback)
 function generateMockPreview(columns: any[], count: number = 50) {
   const mockRows: any[] = []
   for (let i = 0; i < count; i++) {
@@ -71,28 +71,36 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     }
 
     const metadata = source.metadata as any
+    const connType = source.connection?.type?.toUpperCase() || source.type?.toUpperCase()
+    const isFileSource = connType === "CSV" || connType === "EXCEL" || connType === "LOCAL_FILE" || connType === "JSON"
     
+    const connMetadata = source.connection?.metadata as any
+    const isDemo = connMetadata?.mode === "DEMO" || connMetadata?.isDemo === true
+
     // 1. Attempt to fetch preview rows from the latest SourceHealthSnapshot in the database first
-    const snapshot = await prisma.sourceHealthSnapshot.findFirst({
-      where: { sourceId: source.id },
-      orderBy: { createdAt: "desc" }
-    })
+    // BUT only if we are in demo mode or it is NOT a local file source (for live local files, bypass cache)
+    if (!isFileSource || isDemo) {
+      const snapshot = await prisma.sourceHealthSnapshot.findFirst({
+        where: { sourceId: source.id },
+        orderBy: { createdAt: "desc" }
+      })
 
-    if (snapshot && snapshot.previewRows && Array.isArray(snapshot.previewRows) && (snapshot.previewRows as any[]).length > 0) {
-      const previewRows = snapshot.previewRows as any[]
-      const cols = snapshot.columns as any[]
-      const headers = Array.isArray(cols) ? cols.map(c => c.name) : Object.keys(previewRows[0])
-      
-      const rows = previewRows.map((row, idx) => ({
-        id: row.id || `row-${idx}`,
-        ...row
-      }))
+      if (snapshot && snapshot.previewRows && Array.isArray(snapshot.previewRows) && (snapshot.previewRows as any[]).length > 0) {
+        const previewRows = snapshot.previewRows as any[]
+        const cols = snapshot.columns as any[]
+        const headers = Array.isArray(cols) ? cols.map(c => c.name) : Object.keys(previewRows[0])
+        
+        const rows = previewRows.map((row, idx) => ({
+          id: row.id || `row-${idx}`,
+          ...row
+        }))
 
-      return NextResponse.json({ headers, rows })
+        return NextResponse.json({ headers, rows })
+      }
     }
 
     // 2. If it is a database source (e.g., PostgreSQL), dynamically query live data or fallback to schema mock generation
-    const isDbSource = source.type !== "CSV" && source.type !== "EXCEL"
+    const isDbSource = connType !== "CSV" && connType !== "EXCEL" && connType !== "LOCAL_FILE" && connType !== "JSON"
 
     if (isDbSource) {
       const cols = metadata?.schema || []
@@ -152,7 +160,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       return NextResponse.json({ headers, rows })
     }
 
-    // 3. Fall back to local file read for CSV/Excel data files if no snapshot exists
+    // 3. Live local file read for CSV/Excel/JSON data files
     const connMeta = source.connection?.metadata as any
     let filePath = connMeta?.path || connMeta?.url || metadata?.path || ""
 
@@ -160,57 +168,162 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       return NextResponse.json({ error: "No preview rows cached and no configured file path" }, { status: 400 })
     }
 
-    let fileContent = ""
     const isUrl = filePath.startsWith("http://") || filePath.startsWith("https://")
 
-    if (isUrl) {
-      const res = await fetch(filePath)
-      if (!res.ok) {
-        return NextResponse.json({ error: `Failed to fetch remote file (HTTP Status: ${res.status})` }, { status: 400 })
-      }
-      fileContent = await res.text()
-    } else {
-      // Resolve relative path if needed
-      if (!path.isAbsolute(filePath)) {
-        filePath = path.resolve(process.cwd(), "..", filePath)
-      }
-
-      // Validate file existence
-      if (!fs.existsSync(filePath)) {
-        // Fallback: If local file path was moved, check in parent folder directly
-        const baseName = path.basename(filePath)
-        const alternatePath = path.resolve(process.cwd(), "..", "backend", baseName)
-        if (fs.existsSync(alternatePath)) {
-          filePath = alternatePath
+    // EXCEL WORKBOOKS
+    if (filePath.endsWith(".xlsx") || filePath.endsWith(".xls") || connType === "EXCEL") {
+      try {
+        let arrayBuffer: ArrayBuffer
+        if (isUrl) {
+          const res = await fetch(filePath)
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          arrayBuffer = await res.arrayBuffer()
         } else {
-          return NextResponse.json({ 
-            error: `Source file not found at path: ${filePath}. Please update file location in Sources.` 
-          }, { status: 404 })
+          if (!path.isAbsolute(filePath)) {
+            filePath = path.resolve(process.cwd(), "..", filePath)
+          }
+          if (!fs.existsSync(filePath)) {
+            const baseName = path.basename(filePath)
+            const alternatePath = path.resolve(process.cwd(), "..", "backend", baseName)
+            if (fs.existsSync(alternatePath)) {
+              filePath = alternatePath
+            } else {
+              throw new Error(`File not found: ${filePath}`)
+            }
+          }
+          const buf = fs.readFileSync(filePath)
+          arrayBuffer = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
         }
+
+        const ExcelJS = require("exceljs")
+        const workbook = new ExcelJS.Workbook()
+        await workbook.xlsx.load(Buffer.from(arrayBuffer))
+        const worksheet = workbook.worksheets[0]
+        if (!worksheet) {
+          return NextResponse.json({ headers: [], rows: [] })
+        }
+
+        const headers: string[] = []
+        worksheet.getRow(1).eachCell({ includeEmpty: false }, (cell: any, colNumber: number) => {
+          headers.push(cell.value?.toString() || `column_${colNumber}`)
+        })
+
+        const rows: any[] = []
+        for (let r = 2; r <= Math.min(worksheet.rowCount, 51); r++) {
+          const row = worksheet.getRow(r)
+          const rowObj: Record<string, any> = { id: `row-${r - 2}` }
+          headers.forEach((header, index) => {
+            const cell = row.getCell(index + 1)
+            rowObj[header] = cell.value !== undefined ? cell.value?.toString() : null
+          })
+          rows.push(rowObj)
+        }
+
+        return NextResponse.json({ headers, rows })
+      } catch (err: any) {
+        return NextResponse.json({ error: `Failed to read Excel workbook: ${err.message}` }, { status: 400 })
       }
-      fileContent = fs.readFileSync(filePath, "utf-8")
     }
 
-    const lines = fileContent.split(/\r?\n/).filter(line => line.trim().length > 0)
+    // JSON FILES
+    if (filePath.endsWith(".json") || connType === "JSON") {
+      try {
+        let fileContent = ""
+        if (isUrl) {
+          const res = await fetch(filePath)
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          fileContent = await res.text()
+        } else {
+          if (!path.isAbsolute(filePath)) {
+            filePath = path.resolve(process.cwd(), "..", filePath)
+          }
+          if (!fs.existsSync(filePath)) {
+            const baseName = path.basename(filePath)
+            const alternatePath = path.resolve(process.cwd(), "..", "backend", baseName)
+            if (fs.existsSync(alternatePath)) {
+              filePath = alternatePath
+            } else {
+              throw new Error(`File not found: ${filePath}`)
+            }
+          }
+          fileContent = fs.readFileSync(filePath, "utf-8")
+        }
 
-    if (lines.length === 0) {
-      return NextResponse.json({ headers: [], rows: [] })
+        const parsed = JSON.parse(fileContent)
+        const rowsArray = Array.isArray(parsed) ? parsed : [parsed]
+        const headers = rowsArray.length > 0 ? Object.keys(rowsArray[0]) : []
+        const rows = rowsArray.slice(0, 50).map((row, idx) => ({
+          id: row.id || `row-${idx}`,
+          ...row
+        }))
+        return NextResponse.json({ headers, rows })
+      } catch (err: any) {
+        return NextResponse.json({ error: `Failed to read JSON file: ${err.message}` }, { status: 400 })
+      }
     }
 
-    // Parse header line
-    const headers = lines[0].split(",").map(h => h.trim())
+    // CSV FILES
+    try {
+      let fileContent = ""
+      if (isUrl) {
+        const res = await fetch(filePath)
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        fileContent = await res.text()
+      } else {
+        if (!path.isAbsolute(filePath)) {
+          filePath = path.resolve(process.cwd(), "..", filePath)
+        }
+        if (!fs.existsSync(filePath)) {
+          const baseName = path.basename(filePath)
+          const alternatePath = path.resolve(process.cwd(), "..", "backend", baseName)
+          if (fs.existsSync(alternatePath)) {
+            filePath = alternatePath
+          } else {
+            throw new Error(`File not found: ${filePath}`)
+          }
+        }
+        fileContent = fs.readFileSync(filePath, "utf-8")
+      }
 
-    // Parse up to 50 data lines
-    const rows = lines.slice(1, 51).map((line, rowIndex) => {
-      const values = line.split(",").map(v => v.trim())
-      const rowObj: Record<string, any> = { id: `row-${rowIndex}` }
-      headers.forEach((header, index) => {
-        rowObj[header] = values[index] !== undefined ? values[index] : null
+      const lines = fileContent.split(/\r?\n/).filter(line => line.trim().length > 0)
+      if (lines.length === 0) {
+        return NextResponse.json({ headers: [], rows: [] })
+      }
+
+      // Helper function to parse CSV lines with quoted fields
+      const parseCSVLine = (text: string): string[] => {
+        const result: string[] = []
+        let current = ""
+        let inQuotes = false
+        for (let i = 0; i < text.length; i++) {
+          const char = text[i]
+          if (char === '"') {
+            inQuotes = !inQuotes
+          } else if (char === ',' && !inQuotes) {
+            result.push(current.trim())
+            current = ""
+          } else {
+            current += char
+          }
+        }
+        result.push(current.trim())
+        return result
+      }
+
+      const headers = parseCSVLine(lines[0])
+      const rows = lines.slice(1, 51).map((line, rowIndex) => {
+        const values = parseCSVLine(line)
+        const rowObj: Record<string, any> = { id: `row-${rowIndex}` }
+        headers.forEach((header, index) => {
+          rowObj[header] = values[index] !== undefined ? values[index] : null
+        })
+        return rowObj
       })
-      return rowObj
-    })
 
-    return NextResponse.json({ headers, rows })
+      return NextResponse.json({ headers, rows })
+    } catch (err: any) {
+      return NextResponse.json({ error: `Failed to read CSV file: ${err.message}` }, { status: 400 })
+    }
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 })
   }

@@ -142,6 +142,37 @@ export async function POST(req: Request) {
           actionStatus = "SUCCESS"
           message = `Validated Snowflake account credentials (Simulated query handshake: success).`
         }
+      } else if (type?.toUpperCase() === "SQLSERVER") {
+        const { host, port, database, username } = metadata
+        const password = credentials.password || ""
+        if (!host || !database || !username) {
+          message = "Missing required parameters for SQL Server (host, database, username)"
+        } else {
+          const mssql = require("mssql")
+          const config = {
+            user: username,
+            password: password,
+            server: host,
+            port: parseInt(port) || 1433,
+            database: database,
+            options: {
+              encrypt: true,
+              trustServerCertificate: true
+            },
+            connectionTimeout: 5000,
+            requestTimeout: 5000
+          }
+          try {
+            const pool = await mssql.connect(config)
+            await pool.request().query("SELECT 1 as result")
+            await pool.close()
+            actionStatus = "SUCCESS"
+            message = "Database connection test succeeded: SQL Server connection verified via SELECT 1."
+          } catch (dbErr: any) {
+            actionStatus = "FAILED"
+            message = `Database connection test failed: ${dbErr.message}`
+          }
+        }
       } else {
         message = `Unsupported connector type: ${type}`
       }

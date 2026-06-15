@@ -139,9 +139,143 @@ export async function POST(req: Request) {
         } finally {
           await dbClient.$disconnect()
         }
+      } else if (!isDemo && type === "SQLSERVER") {
+        // Query live SQL Server database for row count and preview rows
+        const { host, port, database, username, schema = "dbo" } = metadata
+        let password = ""
+        if (conn.credentialRef) {
+          try {
+            const dec = decrypt(conn.credentialRef)
+            const creds = JSON.parse(dec)
+            password = creds.password || ""
+          } catch (e) {}
+        }
+
+        const mssql = require("mssql")
+        const config = {
+          user: username,
+          password: password,
+          server: host,
+          port: parseInt(port) || 1433,
+          database: database,
+          options: {
+            encrypt: true,
+            trustServerCertificate: true
+          },
+          connectionTimeout: 5000,
+          requestTimeout: 5000
+        }
+
+        try {
+          const pool = await mssql.connect(config)
+          
+          // Row count query - sanitize table name by enclosing in brackets
+          const countRes = await pool.request().query(`SELECT COUNT(*) as cnt FROM [${schema}].[${tableName}]`)
+          if (countRes.recordset && countRes.recordset[0]) {
+            rowCount = Number(countRes.recordset[0].cnt || 0)
+          }
+
+          // Preview data query
+          const previewRes = await pool.request().query(`SELECT TOP 5 * FROM [${schema}].[${tableName}]`)
+          previewRows = previewRes.recordset || []
+          
+          await pool.close()
+        } catch (dbErr: any) {
+          console.error(`Failed live query profiling for SQL Server table ${tableName}:`, dbErr.message)
+          realQueryError = dbErr.message
+          // Fallback to generated preview
+          previewRows = generateMockPreview(cols, 5)
+        }
       } else {
-        // Generate mock preview data for Demo mode / APIs
-        previewRows = generateMockPreview(cols, 5)
+        const connType = conn.type.toUpperCase()
+        const isFile = connType === "CSV" || connType === "EXCEL" || connType === "JSON" || connType === "LOCAL_FILE"
+        let fileLoaded = false
+
+        if (isFile && !isDemo) {
+          try {
+            let filePath = metadata.path || metadata.url || ""
+            if (filePath) {
+              const fs = require("fs")
+              const path = require("path")
+              if (!path.isAbsolute(filePath)) {
+                filePath = path.resolve(process.cwd(), "..", filePath)
+              }
+              if (fs.existsSync(filePath)) {
+                if (filePath.endsWith(".json") || connType === "JSON") {
+                  const content = fs.readFileSync(filePath, "utf-8")
+                  const parsed = JSON.parse(content)
+                  const rowsArray = Array.isArray(parsed) ? parsed : [parsed]
+                  previewRows = rowsArray.slice(0, 5)
+                  fileLoaded = true
+                } else if (filePath.endsWith(".xlsx") || filePath.endsWith(".xls") || connType === "EXCEL") {
+                  const ExcelJS = require("exceljs")
+                  const workbook = new ExcelJS.Workbook()
+                  await workbook.xlsx.readFile(filePath)
+                  const worksheet = workbook.worksheets[0]
+                  if (worksheet) {
+                    const headers: string[] = []
+                    worksheet.getRow(1).eachCell({ includeEmpty: false }, (cell: any, colNumber: number) => {
+                      headers.push(cell.value?.toString() || `column_${colNumber}`)
+                    })
+                    const rows: any[] = []
+                    for (let r = 2; r <= Math.min(worksheet.rowCount, 6); r++) {
+                      const row = worksheet.getRow(r)
+                      const rowObj: Record<string, any> = {}
+                      headers.forEach((header, index) => {
+                        rowObj[header] = row.getCell(index + 1).value ?? null
+                      })
+                      rows.push(rowObj)
+                    }
+                    previewRows = rows
+                    fileLoaded = true
+                  }
+                } else {
+                  // CSV / LOCAL_FILE
+                  const content = fs.readFileSync(filePath, "utf-8")
+                  const lines = content.split(/\r?\n/).filter((line: string) => line.trim().length > 0)
+                  if (lines.length > 0) {
+                    const parseCSVLine = (text: string): string[] => {
+                      const result: string[] = []
+                      let current = ""
+                      let inQuotes = false
+                      for (let i = 0; i < text.length; i++) {
+                        const char = text[i]
+                        if (char === '"') {
+                          inQuotes = !inQuotes
+                        } else if (char === ',' && !inQuotes) {
+                          result.push(current.trim())
+                          current = ""
+                        } else {
+                          current += char
+                        }
+                      }
+                      result.push(current.trim())
+                      return result
+                    }
+                    const headers = parseCSVLine(lines[0])
+                    const rows = lines.slice(1, 6).map((line: string) => {
+                      const values = parseCSVLine(line)
+                      const rowObj: Record<string, any> = {}
+                      headers.forEach((header, index) => {
+                        rowObj[header] = values[index] !== undefined ? values[index] : null
+                      })
+                      return rowObj
+                    })
+                    previewRows = rows
+                    fileLoaded = true
+                  }
+                }
+              }
+            }
+          } catch (fileErr: any) {
+            console.error("Failed to read actual file rows during import:", fileErr.message)
+          }
+        }
+
+        if (!fileLoaded) {
+          // Generate mock preview data for Demo mode / APIs / Failures
+          previewRows = generateMockPreview(cols, 5)
+        }
       }
 
       // Check if source already exists

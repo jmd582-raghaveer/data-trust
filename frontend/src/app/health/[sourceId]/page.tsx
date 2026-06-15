@@ -489,10 +489,10 @@ export default function SourceDetailPage({ params }: PageProps) {
         {/* X labels */}
         <g className="fill-slate-400 text-[8px] font-semibold">
           <text x={xCoords[0]} y={height - 2} textAnchor="start">
-            {new Date(chartHistory[0].createdAt).toLocaleDateString([], {month: 'short', day: 'numeric'})}
+            {new Date(chartHistory[0].createdAt).toISOString().split("T")[0]}
           </text>
           <text x={xCoords[xCoords.length - 1]} y={height - 2} textAnchor="end">
-            {new Date(chartHistory[chartHistory.length - 1].createdAt).toLocaleDateString([], {month: 'short', day: 'numeric'})}
+            {new Date(chartHistory[chartHistory.length - 1].createdAt).toISOString().split("T")[0]}
           </text>
         </g>
       </svg>

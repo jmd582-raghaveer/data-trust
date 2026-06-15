@@ -472,6 +472,82 @@ export async function POST(req: Request) {
           actionStatus = "FAILED"
           auditMessage = `Failed reading ${type} file: ${fileErr.message}`
         }
+      } else if (type === "SQLSERVER") {
+        const { host, port, database, username, schema = "dbo" } = metadata
+        let password = ""
+        if (conn.credentialRef) {
+          try {
+            const dec = decrypt(conn.credentialRef)
+            const creds = JSON.parse(dec)
+            password = creds.password || ""
+          } catch (e) {}
+        }
+
+        const mssql = require("mssql")
+        const config = {
+          user: username,
+          password: password,
+          server: host,
+          port: parseInt(port) || 1433,
+          database: database,
+          options: {
+            encrypt: true,
+            trustServerCertificate: true
+          },
+          connectionTimeout: 8000,
+          requestTimeout: 8000
+        }
+
+        try {
+          const pool = await mssql.connect(config)
+
+          // Query user tables matching specified schema
+          const tablesResult = await pool.request()
+            .input("schema", mssql.VarChar, schema)
+            .query(`
+              SELECT TABLE_NAME 
+              FROM INFORMATION_SCHEMA.TABLES 
+              WHERE TABLE_TYPE = 'BASE TABLE' AND TABLE_SCHEMA = @schema
+            `)
+
+          // Query column layouts matching specified schema
+          const columnsResult = await pool.request()
+            .input("schema", mssql.VarChar, schema)
+            .query(`
+              SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, IS_NULLABLE 
+              FROM INFORMATION_SCHEMA.COLUMNS 
+              WHERE TABLE_SCHEMA = @schema
+            `)
+
+          await pool.close()
+
+          const tablesList = tablesResult.recordset
+          const columnsList = columnsResult.recordset
+
+          const tablesArray = tablesList.map((t: any) => {
+            const tableName = t.TABLE_NAME
+            const columns = columnsList
+              .filter((c: any) => c.TABLE_NAME === tableName)
+              .map((c: any) => ({
+                name: c.COLUMN_NAME,
+                type: c.DATA_TYPE,
+                nullable: c.IS_NULLABLE
+              }))
+            
+            return {
+              name: tableName,
+              rowCount: 100, // default rowCount placeholder for discover
+              columns
+            }
+          })
+
+          schemaJson = { tables: tablesArray }
+          actionStatus = "SUCCESS"
+          auditMessage = `Real SQL Server Schema Discovery succeeded. Found ${schemaJson.tables.length} tables.`
+        } catch (dbErr: any) {
+          actionStatus = "FAILED"
+          auditMessage = `Real SQL Server Schema Discovery failed: ${dbErr.message}`
+        }
       } else {
         // Fallback or placeholder for other connectors
         schemaJson = MOCK_SCHEMAS["POSTGRESQL"]

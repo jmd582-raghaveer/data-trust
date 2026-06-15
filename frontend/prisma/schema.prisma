@@ -16,7 +16,15 @@ model User {
 model Project {
   id               String               @id @default(uuid())
   name             String
-  status           String               @default("ACTIVE") // ACTIVE, ARCHIVED, DRAFT
+  description      String?
+  industry         Industry?
+  environment      ProjectEnvironment   @default(DEV)
+  status           ProjectStatus        @default(ACTIVE)
+  template         ProjectTemplate      @default(BLANK)
+  targetReadiness  Int                  @default(90)
+  isFavorite       Boolean              @default(false)
+  createdBy        String?
+  lastViewedAt     DateTime?            @default(now())
   userId           String
   user             User                 @relation(fields: [userId], references: [id])
   sources          Source[]
@@ -283,6 +291,33 @@ model KPIMappingFeedback {
   feedback           String?
   originalConfidence Float?
   createdAt          DateTime @default(now())
+}
+
+enum Industry {
+  ECOMMERCE
+  FINANCE
+  TECHNOLOGY
+  HEALTHCARE
+  RETAIL
+  OTHER
+}
+
+enum ProjectEnvironment {
+  DEV
+  QA
+  PROD
+}
+
+enum ProjectStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum ProjectTemplate {
+  BLANK
+  ECOMMERCE
+  FINANCE
+  CUSTOMER_ANALYTICS
 }
 
 

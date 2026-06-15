@@ -465,13 +465,13 @@ export default function KPIsPage() {
                                 <span className="text-[9px] text-slate-300">•</span>
                                 <span className="text-[9px] text-slate-450 font-medium flex items-center gap-1">
                                   <Calendar className="w-3 h-3" />
-                                  Added {new Date(item.createdAt).toLocaleDateString()}
+                                  Added {new Date(item.createdAt).toISOString().split("T")[0]}
                                 </span>
                                 {item.lastAssessed && (
                                   <>
                                     <span className="text-[9px] text-slate-300">•</span>
                                     <span className="text-[9px] text-slate-400 font-mono">
-                                      Assessed {new Date(item.lastAssessed).toLocaleDateString()}
+                                      Assessed {new Date(item.lastAssessed).toISOString().split("T")[0]}
                                     </span>
                                   </>
                                 )}
